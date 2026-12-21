@@ -43,18 +43,18 @@ flowchart TD
     G --> H["原生 TimelineHolder / 橫向排版"]
 ```
 
-| 模組 | 職責 |
-| --- | --- |
-| `manifest.json` | 擴充功能設定、網站範圍及注入時機 |
-| `popup.*` | 帳號設定、名單狀態、更新與清除 |
-| `background.js` | 本機狀態管理、名單同步 |
-| `native-tabs.js`、`native.js`、`reader.js` | 背景分頁及原生名單 DOM 讀取 |
-| `core.js` | 帳號辨識、ID 正規化及互關集合 |
-| `content.js`、`bridge.js` | 河道操作及跨執行環境的資料交接 |
-| `timeline-hook.js` | 原生渲染入口包裝、重排、補載及較早互關噗 |
-| `api-sync.js` | 透過噗浪名單頁使用的請求讀取好友、粉絲 |
-| `advanced.js` | 進階管理畫面 |
-| `follow-recorder.js`、`recorder-relay.js` | 學習原生解除追蹤請求的格式 |
+| 模組                                       | 職責                   |
+| ---------------------------------------- | -------------------- |
+| `manifest.json`                          | 擴充功能設定、網站範圍及注入時機     |
+| `popup.*`                                | 帳號設定、名單狀態、更新與清除      |
+| `background.js`                          | 本機狀態管理、名單同步          |
+| `native-tabs.js`、`native.js`、`reader.js` | 背景分頁及原生名單 DOM 讀取     |
+| `core.js`                                | 帳號辨識、ID 正規化及互關集合     |
+| `content.js`、`bridge.js`                 | 河道操作及跨執行環境的資料交接      |
+| `timeline-hook.js`                       | 原生渲染入口包裝、重排、補載及較早互關噗 |
+| `api-sync.js`                            | 透過噗浪名單頁使用的請求讀取好友、粉絲  |
+| `advanced.js`                            | 進階管理畫面               |
+
 
 ### 1. Relationship filtering
 
