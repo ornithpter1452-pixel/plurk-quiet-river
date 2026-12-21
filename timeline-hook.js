@@ -29,6 +29,13 @@
   const active=()=>enabled()&&onAllTab();
 
   let config=null,received=false,configKey="",lastOldest="";
+  // Hands the page's form token to the extension's content script for one "remove friend"
+  // request (the content script cannot read page variables). Only the token string is sent.
+  document.addEventListener("qr-token-request",()=>{
+    let token="";
+    try{const t=window.GLOBAL&&window.GLOBAL.session_user&&window.GLOBAL.session_user.token;if(typeof t==="string")token=t;}catch{}
+    document.dispatchEvent(new CustomEvent("qr-token",{detail:token}));
+  });
   let timeline=null,holder=null,patched=false,failed=false,seenBatch=false;
   const stats={batches:0,scanned:0,matched:0};
   const round={auto:0,ended:false,limit:false};

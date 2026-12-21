@@ -97,3 +97,4 @@ body.options header h1{flex:none}
 body.options .advanced-privacy{margin-top:16px}
 /* Chrome injects body{font-size:75%;font-family:system-ui} into extension pages; take the root font back. */
 html body{font:inherit}
+.advanced-stats{grid-template-columns:repeat(4,1fr)}

@@ -62,6 +62,9 @@ chrome.runtime.onInstalled.addListener(()=>{
     const {config,state}=await chrome.storage.local.get(["config","state"]);
     const account=core.accountName(state?.account||config?.account);
     if(account&&state?.schema!==5)await save(fresh(account));
+    // After an update, read the lists again on the next visit to the river, so data saved by an
+    // older version picks up new fields (e.g. friends you do not follow, added in 0.14.0).
+    else if(account&&state&&!state.cleared&&!state.syncing)await save({...state,requested:true});
     await chrome.storage.local.remove(["config","credentials","unfollowTemplate"]);
   }).catch(()=>{});
 });
@@ -193,7 +196,7 @@ async function advanced(state,message){
       const token={account:state.account,epoch:state.epoch};followTask=token;
       const next={...state,followingReading:true,followingError:null};
       await save(next);
-      readFollowingApi(next).then(api=>api?storeFollowing(token,{source:"api",ownId:next.ownId,rows:api,total:api.length}):
+      readFollowingApi(next).then(api=>api?storeFollowing(token,{source:"api",ownId:next.ownId,rows:api.rows,total:api.rows.length,lists:api.lists}):
         QuietRiverTabs.sync({tabs:chrome.tabs,kinds:["following"]}).then(result=>storeFollowing(token,{source:"tabs",ownId:String(result.ownId||""),
           rows:result.lists?.following,total:result.totals?.following,read:result.counts?.following,error:result.errors?.following})))
       .catch(e=>serial(async()=>{
@@ -207,17 +210,18 @@ async function advanced(state,message){
       if(state.syncing||followTask)return {error:"名單更新中，請稍後再試。"};
       if(!freshFollowing(state))return {error:"關注名單已超過 30 分鐘，請重新讀取後再操作。"};
       if(!Array.isArray(state.lists?.fans))return {error:"缺少粉絲名單，無法區分互關與單向。"};
+      // Friends are removed with Plurk's own "remove friend" request; everyone else is unfollowed.
       const following=new Map(state.followingFull.rows.map(r=>[String(r.id),r]));
-      const friends=new Set((state.lists.friends||[]).map(r=>String(r.id)));
+      const friends=new Map((state.lists.friends||[]).map(r=>[String(r.id),r]));
       const ids=[...new Set((message.ids||[]).map(String))];
       if(!ids.length||ids.length>200)return {error:"請選取 1～200 個帳號。"};
       for(const id of ids){
-        if(!following.has(id))return {error:"選取的帳號不在目前的關注名單中，請重新讀取。"};
-        if(friends.has(id))return {error:"好友不在批次解除追蹤範圍內。"};
         if(id===String(state.ownId))return {error:"無法對自己操作。"};
+        if(!friends.has(id)&&!following.has(id))return {error:"選取的帳號不在目前的名單中，請重新讀取。"};
       }
       const job={id:Date.now(),account:state.account,ownId:state.ownId,running:true,cancelRequested:false,startedAt:Date.now(),heartbeat:Date.now(),
-        fails:0,message:"",items:ids.map(id=>({id,name:following.get(id).name||"",status:"pending",error:""}))};
+        fails:0,message:"",items:ids.map(id=>{const f=friends.get(id);
+          return {id,name:(f||following.get(id)).name||"",action:f?"unfriend":"unfollow",status:"pending",error:""};})};
       const next={...state,unfollowJob:job};
       await save(next);
       runJob(job.id);
@@ -246,12 +250,13 @@ async function readFollowingApi(state){
   try{r=await chrome.tabs.sendMessage(tab.id,{type:"readFollowingApi",ownId:state.ownId});}catch{return null;}
   if(!r?.ok||!Array.isArray(r.rows))return null;
   const ids=new Set(r.rows.map(x=>String(x.id)));
-  const known=(state.lists?.following||[]).map(x=>String(x.id)).filter(Boolean);
+  const fresh=["friends","fans","following"].every(k=>Array.isArray(r.lists?.[k])&&r.lists[k].length<=50000)?r.lists:null;
+  const known=((fresh||state.lists)?.following||[]).map(x=>String(x.id)).filter(Boolean);
   if(known.some(id=>!ids.has(id)))return null;
   if(!r.rows.length&&known.length)return null;
-  return core.merge({}, {following:r.rows},state.account).following;
+  return {rows:core.merge({}, {following:r.rows},state.account).following,lists:fresh};
 }
-function storeFollowing(token,{source,ownId,rows,total,read,error}){
+function storeFollowing(token,{source,ownId,rows,total,read,error,lists}){
   return serial(async()=>{
     const {state:s}=await chrome.storage.local.get("state");
     if(!s||s.account!==token.account||s.epoch!==token.epoch)return;
@@ -260,6 +265,12 @@ function storeFollowing(token,{source,ownId,rows,total,read,error}){
     else if(Array.isArray(rows)&&rows.length===total){
       patch.followingFull={rows:core.merge({}, {following:rows},s.account).following,total:rows.length,complete:true,readAt:Date.now(),source};
       if(!s.ownId&&ownId)patch.ownId=ownId;
+      if(lists){
+        const merged=core.merge({}, lists,s.account),totals={};
+        for(const k of ["friends","fans","following"])totals[k]=merged[k].length;
+        patch.lists={...s.lists,friends:merged.friends,fans:merged.fans,following:merged.following};
+        Object.assign(patch,{totals,counts:totals,completedAt:Date.now(),method:"api",errors:{}});
+      }
     }else{
       patch.followingError=error||"關注名單讀取不完整。";
       if(Number.isFinite(total))patch.followingPartial={read:read||0,total};
@@ -302,24 +313,28 @@ async function runJob(jobId){
       if(!tab){await endJob(jobId,"找不到噗浪分頁，已暫停。開啟噗浪後可對剩下的帳號重新操作。");return;}
       const results=await Promise.all(batch.map(async item=>{
         let r;
-        try{r=await chrome.tabs.sendMessage(tab.id,{type:"unfollowV2",id:item.id});}
+        try{r=await chrome.tabs.sendMessage(tab.id,{type:item.action==="unfriend"?"removeFriend":"unfollowV2",id:item.id});}
         catch{r={ok:false,error:"噗浪分頁沒有回應，請重新整理後再試"};}
         return [item.id,r||{ok:false,error:"噗浪分頁沒有回應"}];
       }));
       const stop=results.some(([,r])=>r.status===429)?"噗浪伺服器要求放慢速度，已暫停，其餘帳號未處理。":
-        results.some(([,r])=>r.status===404||r.status===405)?"噗浪的解除追蹤方式已變更，請更新插件。其餘帳號未處理。":null;
+        results.some(([,r])=>r.status===404||r.status===405)?"噗浪的解除追蹤或解除好友方式已變更，請更新插件。其餘帳號未處理。":
+        results.some(([,r])=>r.noToken)?"讀不到噗浪頁面的登入資訊，請重新整理噗浪分頁後再試。其餘帳號未處理。":null;
       const after=await updateJob(jobId,(s,cur)=>{
         const res=new Map(results);
         const items=cur.items.map(i=>res.has(i.id)?{...i,status:res.get(i.id).ok?"ok":"failed",error:res.get(i.id).ok?"":String(res.get(i.id).error||"失敗").slice(0,120)}:i);
         let fails=cur.fails;for(const [,r] of results)fails=r.ok?0:fails+1;
         const okIds=new Set(results.filter(([,r])=>r.ok).map(([id])=>id));
-        return {...(okIds.size?withoutIds(s,okIds):s),unfollowJob:{...cur,items,fails}};
+        const unfriended=new Set(cur.items.filter(i=>okIds.has(i.id)&&i.action==="unfriend").map(i=>i.id));
+        let next=okIds.size?withoutIds(s,okIds):s;
+        if(unfriended.size)next={...next,lists:{...next.lists,friends:(next.lists.friends||[]).filter(r=>!unfriended.has(String(r.id)))}};
+        return {...next,unfollowJob:{...cur,items,fails}};
       });
       if(!after)return;
       if(stop){await endJob(jobId,stop);return;}
       if(after.unfollowJob.fails>=MAX_FAILS){await endJob(jobId,"連續 "+MAX_FAILS+" 筆失敗，已停止，其餘帳號未處理。");return;}
     }
-  }catch(e){await endJob(jobId,"解除追蹤中斷："+(e.message||e)).catch(()=>{});}
+  }catch(e){await endJob(jobId,"處理中斷："+(e.message||e)).catch(()=>{});}
   finally{if(runner===jobId)runner=null;}
 }
 // The service worker may be stopped mid-job; continue where it stopped on the next message.

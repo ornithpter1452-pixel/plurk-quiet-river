@@ -161,9 +161,14 @@
   }
   chrome.runtime.onMessage.addListener((message,sender,respond)=>{
     if(message?.type!=="readFollowingApi"||sender.id!==chrome.runtime.id||sender.tab||!/^\d+$/.test(String(message.ownId||"")))return;
-    QuietRiverApi.readAll("following",String(message.ownId))
-      .then(rows=>respond({ok:true,rows:rows.map(r=>({id:r.id,name:r.name,avatar:r.avatar,display:r.display}))}))
-      .catch(e=>respond({ok:false,error:String(e.message||e)}));
+    // Friends and fans are re-read too: who you follow among your friends, and who follows
+    // you back, change as often as the following list, and the tracking page needs all three.
+    (async()=>{
+      const ownId=String(message.ownId);
+      const rows=await QuietRiverApi.readAll("following",ownId);
+      const {lists}=await QuietRiverApi.sync(ownId);
+      return {ok:true,rows:rows.map(r=>({id:r.id,name:r.name,avatar:r.avatar,display:r.display})),lists};
+    })().then(respond,e=>respond({ok:false,error:String(e.message||e)}));
     return true;
   });
   // Plurk's own unfollow (verified from the web UI): POST /v2/user/{id}/follow
@@ -182,6 +187,36 @@
         respond(res.ok&&!err?{ok:true,status:res.status}:{ok:false,status:res.status,error:err?String(err):"HTTP "+res.status});
       })
       .catch(()=>respond({ok:false,error:"網路錯誤"}));
+    return true;
+  });
+  // Plurk's "remove friend" needs the page's own form token (GLOBAL.session_user.token),
+  // which only the page world can read. Ask the page-world script for it at the moment
+  // of the request; it is used once and never stored or sent anywhere but Plurk.
+  function pageToken(){
+    return new Promise(resolve=>{
+      const done=e=>{clearTimeout(timer);resolve(typeof e?.detail==="string"&&/^[\x21-\x7e]{8,300}$/.test(e.detail)?e.detail:"");};
+      const timer=setTimeout(()=>{document.removeEventListener("qr-token",done);resolve("");},1500);
+      document.addEventListener("qr-token",done,{once:true});
+      document.dispatchEvent(new CustomEvent("qr-token-request"));
+    });
+  }
+  chrome.runtime.onMessage.addListener((message,sender,respond)=>{
+    if(message?.type!=="removeFriend"||sender.id!==chrome.runtime.id||sender.tab)return;
+    const id=String(message.id||"");
+    if(!/^\d+$/.test(id)){respond({ok:false,error:"帳號 ID 無效"});return;}
+    (async()=>{
+      const token=await pageToken();
+      if(!token){respond({ok:false,noToken:true,error:"讀不到噗浪頁面的登入資訊"});return;}
+      try{
+        const res=await fetch("/Users/removeFriend",{method:"POST",credentials:"same-origin",
+          headers:{"Content-Type":"application/x-www-form-urlencoded; charset=UTF-8","X-Requested-With":"XMLHttpRequest"},
+          body:new URLSearchParams({friend_id:id,form_token:token})});
+        const text=await res.text();
+        let json=null;try{json=JSON.parse(text);}catch{}
+        const err=json&&typeof json==="object"&&(json.error_text||json.error);
+        respond(res.ok&&!err?{ok:true,status:res.status}:{ok:false,status:res.status,error:err?String(err):"HTTP "+res.status});
+      }catch{respond({ok:false,error:"網路錯誤"});}
+    })();
     return true;
   });
   chrome.runtime.onMessage.addListener((message,sender,respond)=>{

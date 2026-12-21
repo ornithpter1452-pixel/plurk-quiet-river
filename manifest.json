@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Plurk Quiet River",
   "description": "在自己的噗浪河道加入閱讀篩選功能，專注閱讀熟悉的人的近況。",
-  "version": "0.13.4",
+  "version": "0.14.2",
   "minimum_chrome_version": "111",
   "permissions": [
     "storage"

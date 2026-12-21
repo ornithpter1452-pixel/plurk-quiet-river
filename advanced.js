@@ -31,17 +31,23 @@
     for(const [id,name] of Object.entries(live.excluded))if(!rows.some(r=>r.id===id))rows.push({id,name,gone:true});
     return {known,rows};
   }
+  // 全部名單 = all friends + everyone you follow (Plurk's following list has no friends).
+  // The other three split it without overlap: 好友 / 互相關注 (= 額外互關: non-friends you
+  // follow who follow you back) / 單向追蹤 (non-friends you follow who don't).
   function liveFollowing(){
     const s=live.state,full=s?.followingFull;
     const fans=Array.isArray(s?.lists?.fans)?new Set(s.lists.fans.map(r=>String(r.id))):null;
-    const friends=new Set((s?.lists?.friends||[]).map(r=>String(r.id)));
+    const friendRows=(s?.lists?.friends||[]).filter(r=>r.id&&String(r.id)!==String(s?.ownId));
+    const friendIds=new Set(friendRows.map(r=>String(r.id)));
     if(!full?.complete)return {complete:false,fans,rows:[]};
-    // The following page has avatars; fall back to the fan/friend record if one exists.
-    const known=new Map([...(s?.lists?.friends||[]),...(s?.lists?.fans||[])].map(r=>[String(r.id),r]));
-    const rows=full.rows.filter(r=>r.id).map(r=>({id:String(r.id),name:r.name,following:true,
-      avatar:r.avatar||known.get(String(r.id))?.avatar,displayName:r.display||known.get(String(r.id))?.display,
-      // Friends are listed separately from fans on Plurk; they count as mutual, never one-way.
-      mutual:friends.has(String(r.id))||(fans?fans.has(String(r.id)):null),friend:friends.has(String(r.id))}));
+    const known=new Map([...friendRows,...(s?.lists?.fans||[])].map(r=>[String(r.id),r]));
+    const rows=friendRows.map(r=>({id:String(r.id),name:r.name,avatar:r.avatar,displayName:r.display,friend:true,mutual:false}));
+    for(const r of full.rows){
+      const id=String(r.id||"");
+      if(!id||friendIds.has(id))continue;
+      rows.push({id,name:r.name,avatar:r.avatar||known.get(id)?.avatar,displayName:r.display||known.get(id)?.display,
+        friend:false,followed:true,mutual:fans?fans.has(id):null});
+    }
     return {complete:true,fresh:Date.now()-(full.readAt||0)<FRESH,readAt:full.readAt,fans,rows};
   }
 
@@ -91,8 +97,9 @@
     const data=followingRows(),s=live.state,job=s?.unfollowJob;
     const classified=data.complete&&!!data.fans;
     el("total-following").textContent=data.complete?data.rows.length:"—";
-    el("total-mutual").textContent=classified?data.rows.filter(r=>r.mutual).length:"—";
-    el("total-oneway").textContent=classified?data.rows.filter(r=>!r.mutual).length:"—";
+    el("total-friends").textContent=data.complete?data.rows.filter(r=>r.friend).length:"—";
+    el("total-mutual").textContent=classified?data.rows.filter(r=>!r.friend&&r.mutual).length:"—";
+    el("total-oneway").textContent=classified?data.rows.filter(r=>!r.friend&&!r.mutual).length:"—";
     // Source line and read button
     el("read-following").disabled=!!(s?.followingReading||s?.syncing||job?.running);el("read-following").setAttribute("aria-busy",String(!!s?.followingReading));
     el("following-source").textContent=s?.followingReading?"正在讀取完整關注名單…":
@@ -100,15 +107,17 @@
       s?.followingPartial?`只讀到 ${s.followingPartial.read} / ${s.followingPartial.total} 人`:"尚未讀取完整關注名單";
     // List
     const filter=el("following-filter").value;
-    const visible=data.rows.filter(r=>(filter==="all"||(classified&&(filter==="mutual"?r.mutual:!r.mutual)))&&matches(r,el("following-search").value));
+    const inFilter=r=>filter==="all"||filter==="friends"&&r.friend||
+      classified&&!r.friend&&(filter==="mutual"?r.mutual:filter==="oneway"?!r.mutual:false);
+    const visible=data.rows.filter(r=>inFilter(r)&&matches(r,el("following-search").value));
     const parent=el("following-list");parent.replaceChildren();
     const locked=!!job?.running||!data.fresh;
-    visible.forEach(r=>row(parent,r,selected.has(key(r)),r.friend||locked&&!selected.has(key(r)),v=>{v?selected.add(key(r)):selected.delete(key(r));updateBatch();},
-      r.friend?"好友（請在噗浪手動管理）":filter==="all"&&classified?(r.mutual?"互相關注":"單向"):""));
+    const note=r=>filter!=="all"?"":r.friend?"好友":classified?(r.mutual?"額外互關":"單向追蹤"):"";
+    visible.forEach(r=>row(parent,r,selected.has(key(r)),locked&&!selected.has(key(r)),v=>{v?selected.add(key(r)):selected.delete(key(r));updateBatch();},note(r)));
     if(!visible.length)empty(parent,!s?"尚未設定帳號。":s.followingReading?"讀取中…":s.followingError?s.followingError:
       !data.complete?"需要完整關注名單才能區分互相關注與單向追蹤。按上方「讀取完整關注名單」。":
-      !classified&&filter!=="all"?"缺少粉絲名單，請先在主畫面更新名單。":
-      data.rows.length?"沒有符合條件的帳號。":"目前沒有關注任何人。");
+      !classified&&(filter==="mutual"||filter==="oneway")?"缺少粉絲名單，請先在主畫面更新名單。":
+      data.rows.length?"沒有符合條件的帳號。":"目前沒有好友，也沒有關注任何人。");
     renderStatus(data,job);
     updateBatch();
   }
@@ -119,14 +128,14 @@
       const done=job.items.filter(i=>i.status==="ok").length,failed=job.items.filter(i=>i.status==="failed");
       const skipped=job.items.filter(i=>i.status==="skipped").length;
       if(job.running){
-        el("following-status").textContent=`解除追蹤中 ${done+failed.length} / ${job.items.length}（成功 ${done}，失敗 ${failed.length}）…關閉視窗也會繼續。`;
+        el("following-status").textContent=`處理中 ${done+failed.length} / ${job.items.length}（成功 ${done}，失敗 ${failed.length}）…關閉分頁也會繼續。`;
         action.textContent=job.cancelRequested?"取消中…":"取消";action.disabled=!!job.cancelRequested;action.dataset.act="cancel";
       }else{
         const list=failed.slice(0,3).map(i=>`@${i.name||i.id}：${i.error}`).join("；");
         el("following-status").textContent=`完成：成功 ${done}，失敗 ${failed.length}`+(skipped?`，未處理 ${skipped}`:"")+"。"+(list?" "+list:"")+(job.message?" "+job.message:"");
         action.textContent="清除結果";action.disabled=false;action.dataset.act="dismiss";
       }
-    }else el("following-status").textContent=data.complete&&!data.fresh?"名單超過 30 分鐘，解除追蹤前請重新讀取。":"";
+    }else el("following-status").textContent=data.complete&&!data.fresh?"名單超過 30 分鐘，解除關係前請重新讀取。":"";
   }
   function updateBatch(){
     el("selected-count").textContent=`已選取 ${selected.size} 人`;
@@ -163,8 +172,11 @@
   });
   el("unfollow").addEventListener("click",()=>{
     if(!selected.size)return;
-    el("confirm-text").textContent=`確定解除追蹤 ${selected.size} 人？`;
-    el("confirm-hint").textContent="這會修改你的噗浪關注關係，插件無法自動復原。可隨時取消；好友關係不受影響。";
+    const rows=new Map(liveFollowing().rows.map(r=>[key(r),r]));
+    const friends=[...selected].filter(k=>rows.get(k)?.friend).length,others=selected.size-friends;
+    el("confirm-text").textContent=[others?`取消關注 ${others} 人`:"",friends?`解除好友 ${friends} 人`:""].filter(Boolean).join("、")+"？";
+    el("confirm-hint").textContent=(friends?"解除好友會把對方從好友名單移除，要恢復需重新送出好友邀請。":"")+
+      (others?"取消關注後，對方的噗不會再出現在你的河道。":"")+"插件無法自動復原，處理中可隨時取消。";
     el("confirm-box").hidden=false;
   });
   el("cancel-unfollow").addEventListener("click",()=>{el("confirm-box").hidden=true;});
