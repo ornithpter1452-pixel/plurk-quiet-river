@@ -4,7 +4,11 @@ const core=QuietRiverCore;
 const ready=chrome.storage.local.setAccessLevel({accessLevel:"TRUSTED_CONTEXTS"});
 let queue=Promise.resolve(),task=null;
 const fresh=account=>({schema:5,account,lists:{},epoch:Date.now(),requested:true});
-function localSender(sender){return sender.url===chrome.runtime.getURL("popup.html");}
+// The popup and the settings tab (options.html, possibly with a #page hash) are the extension's own pages.
+function localSender(sender){
+  const url=String(sender?.url||"").split("#")[0];
+  return sender?.id===chrome.runtime.id&&(url===chrome.runtime.getURL("popup.html")||url===chrome.runtime.getURL("options.html"));
+}
 function ownSender(sender,account){
   try{const u=new URL(sender.url);return u.protocol==="https:"&&["www.plurk.com","plurk.com"].includes(u.hostname)&&core.ownRiver(u.pathname,account);}
   catch{return false;}
@@ -58,7 +62,7 @@ chrome.runtime.onInstalled.addListener(()=>{
     const {config,state}=await chrome.storage.local.get(["config","state"]);
     const account=core.accountName(state?.account||config?.account);
     if(account&&state?.schema!==5)await save(fresh(account));
-    await chrome.storage.local.remove(["config","credentials"]);
+    await chrome.storage.local.remove(["config","credentials","unfollowTemplate"]);
   }).catch(()=>{});
 });
 // Sync entry for the popup: prefer the API inside an open own-river tab, otherwise
@@ -85,11 +89,12 @@ async function handle(message,sender){
     if(!(popup||own)||!state)return {state:null};
     await resumeJob(state);
     const excluded=await getExcluded(state.account);
-    if(own)return {state,excluded:Object.keys(excluded)};
-    const {unfollowTemplate}=await chrome.storage.local.get("unfollowTemplate");
-    return {state,excluded,template:describeTemplate(unfollowTemplate)};
+    const customRivers=await getRivers(state);
+    if(own)return {state,excluded:Object.keys(excluded),customRivers:customRivers.map(r=>({id:r.id,name:r.name,color:r.color||RIVER_COLOR,ids:r.members.map(m=>m.id)}))};
+    return {state,excluded,customRivers};
   }
-  if(plurkSender(sender)&&message.type==="learnCandidate")return learn(state,message);
+  if(popup&&message.type==="exportSettings")return exportSettings();
+  if(popup&&message.type==="importSettings")return importSettings(message.data,message.apply===true);
   if(popup&&state){
     const r=await advanced(state,message);
     if(r)return r;
@@ -121,17 +126,12 @@ async function handle(message,sender){
     return save({...state,lists,ownId,syncing:false,stage:null,errors:{},totals,counts:totals,completedAt:Date.now(),method:"api",apiError:null});
   }
   if(own&&message.type==="apiFail"){
-    console.warn("Quiet River: API sync failed, falling back to Friends pages:",message.reason);
     return start({...state,syncing:false,apiError:String(message.reason||"未知原因").slice(0,200)});
   }
   if(popup&&message.type==="reset"&&state){
     if(state.unfollowJob?.running)throw Error("解除追蹤進行中，完成或取消後才能清除。");
-    // Clears the synced lists only; the exclusion list and the learned request stay.
+    // Clears the synced lists only; the exclusion list stays.
     cancel();return save({...fresh(state.account),epoch:Math.max(Date.now(),state.epoch+1),requested:false,cleared:true});
-  }
-  if(own&&message.type==="begin"){
-    if(state.cleared||task&&!task.cancelled||!state.requested&&Date.now()-(state.attemptAt||0)<1800000&&!state.syncing)return {state};
-    return start(state);
   }
   return {error:"此操作僅限擴充功能設定或自己的噗浪河道。"};
 }
@@ -139,20 +139,15 @@ chrome.runtime.onMessage.addListener((message,sender,respond)=>{
   serial(()=>handle(message,sender)).then(respond,error=>respond({error:error.message||"操作失敗"}));return true;
 });
 chrome.storage.onChanged.addListener((changes,area)=>{
-  if(area!=="local"||!changes.state&&!changes.excluded)return;
+  if(area!=="local"||!changes.state&&!changes.excluded&&!changes.customRivers)return;
   chrome.tabs.query({url:["https://www.plurk.com/*","https://plurk.com/*"]}).then(tabs=>
     Promise.allSettled(tabs.map(tab=>chrome.tabs.sendMessage(tab.id,{type:"stateChanged"})))
   ).catch(()=>{});
 });
 
 // ===== 0.12 進階管理：河道排除名單、完整關注名單、解除追蹤 =====
-const FOLLOW_FRESH=30*60e3,LEARN_WINDOW=10*60e3,PARALLEL=3,MAX_FAILS=3,STALE=20e3;
-const sleep=ms=>new Promise(r=>setTimeout(r,ms));
+const FOLLOW_FRESH=30*60e3,PARALLEL=3,MAX_FAILS=3,STALE=20e3;
 let followTask=null,runner=null;
-function plurkSender(sender){
-  try{const u=new URL(sender.url);return sender.id===chrome.runtime.id&&!!sender.tab&&u.protocol==="https:"&&["www.plurk.com","plurk.com"].includes(u.hostname);}
-  catch{return false;}
-}
 async function getExcluded(account){
   const {excluded}=await chrome.storage.local.get("excluded");
   return (account&&excluded&&excluded[account])||{};
@@ -165,11 +160,6 @@ async function putExcluded(account,map){
   if(Object.keys(map).length)all[account]=map;else delete all[account];
   await chrome.storage.local.set({excluded:all});
   return map;
-}
-function describeTemplate(t){
-  if(!t)return null;
-  const fixed=Object.entries(t.fixed||{}).map(([k,v])=>k+"="+v).join("、");
-  return {path:t.path,idParam:t.idParam,fixed,learnedAt:t.learnedAt,learnedOn:t.learnedOn?.name||t.learnedOn?.id||""};
 }
 const freshFollowing=s=>!!(s.followingFull?.complete&&Date.now()-(s.followingFull.readAt||0)<FOLLOW_FRESH);
 function withoutIds(state,ids){
@@ -189,6 +179,13 @@ async function advanced(state,message){
       if(message.value)map[id]=String(message.name||"").slice(0,80);else delete map[id];
       return {excluded:await putExcluded(state.account,map)};
     }
+    case "customSave":return saveRiver(state,message.river);
+    case "customDelete":{
+      const owner=riverOwner(state);
+      if(!owner)return {error:"請先設定帳號並同步名單。"};
+      const list=(await getRivers(state)).filter(r=>r.id!==String(message.id||""));
+      return {customRivers:await putRivers(owner,list)};
+    }
     case "readFollowing":{
       if(state.syncing||task&&!task.cancelled)return {error:"名單更新中，請稍後再讀取。"};
       if(followTask)return {state};
@@ -205,12 +202,6 @@ async function advanced(state,message){
       })).finally(()=>{if(followTask===token)followTask=null;});
       return {state:next};
     }
-    case "learnStart":{
-      if(!freshFollowing(state))return {error:"請先讀取完整關注名單（30 分鐘內）。"};
-      return save({...state,learn:{armed:true,at:Date.now(),result:""}});
-    }
-    case "learnCancel":return save({...state,learn:{armed:false,at:0,result:""}});
-    case "forgetTemplate":await chrome.storage.local.remove("unfollowTemplate");return {state,template:null};
     case "unfollowStart":{
       if(state.unfollowJob?.running)return {error:"已有解除追蹤工作進行中。"};
       if(state.syncing||followTask)return {error:"名單更新中，請稍後再試。"};
@@ -276,33 +267,6 @@ function storeFollowing(token,{source,ownId,rows,total,read,error}){
     await save({...s,...patch});
   });
 }
-// Learn the native unfollow request from one unfollow the user performs on Plurk itself.
-// Only a request that names exactly one account from the fresh following list, with all
-// other fields short literal values (no tokens), is accepted.
-async function learn(state,m){
-  if(!state?.learn?.armed||Date.now()-state.learn.at>LEARN_WINDOW||!freshFollowing(state))return {ignored:true};
-  const path=String(m.path||""),params=Array.isArray(m.params)?m.params.slice(0,12):[];
-  if(String(m.method).toUpperCase()!=="POST"||!/^\/[A-Za-z]+\/[A-Za-z_]+$/.test(path)||!m.ok)return {ignored:true};
-  const following=new Set(state.followingFull.rows.map(r=>String(r.id)));
-  const idParams=params.filter(([k,v])=>/^\d+$/.test(String(v))&&following.has(String(v)));
-  if(idParams.length!==1)return {ignored:true};
-  const fixed={};
-  for(const [k,v] of params){
-    if(k===idParams[0][0])continue;
-    if(!/^[\w\[\]]{1,40}$/.test(String(k))||!/^[\w.-]{0,12}$/.test(String(v))){
-      await save({...state,learn:{...state.learn,result:"偵測到的請求包含無法安全重播的欄位（"+k+"），未採用。"}});
-      return {ignored:true};
-    }
-    fixed[k]=String(v);
-  }
-  const id=String(idParams[0][1]);
-  const who=state.followingFull.rows.find(r=>String(r.id)===id);
-  const template={method:"POST",path,idParam:String(idParams[0][0]),fixed,learnedAt:Date.now(),learnedOn:{id,name:who?.name||""}};
-  await chrome.storage.local.set({unfollowTemplate:template});
-  const next=withoutIds(state,new Set([id]));
-  await save({...next,learn:{armed:false,at:0,result:"已學會："+path+"（帳號欄位 "+template.idParam+(Object.keys(fixed).length?"；固定參數 "+describeTemplate(template).fixed:"")+"）。"}});
-  return {learned:true};
-}
 async function pickTab(account){
   const tabs=await chrome.tabs.query({url:["https://www.plurk.com/*","https://plurk.com/*"]});
   const usable=tabs.filter(t=>{try{const p=new URL(t.url).pathname;return !/^\/(Friends|m)\//i.test(p);}catch{return false;}});
@@ -334,19 +298,16 @@ async function runJob(jobId){
       if(j.cancelRequested){await endJob(jobId,"已取消，其餘帳號未處理。");return;}
       const batch=j.items.filter(i=>i.status==="pending").slice(0,PARALLEL);
       if(!batch.length){await endJob(jobId,"");return;}
-      const {unfollowTemplate:t}=await chrome.storage.local.get("unfollowTemplate");
       const tab=await pickTab(state.account);
       if(!tab){await endJob(jobId,"找不到噗浪分頁，已暫停。開啟噗浪後可對剩下的帳號重新操作。");return;}
       const results=await Promise.all(batch.map(async item=>{
         let r;
-        try{
-          r=await chrome.tabs.sendMessage(tab.id,{type:"unfollowV2",id:item.id});
-          // Only if Plurk removed the v2 endpoint, try a request learned from the web UI.
-          if(r&&!r.ok&&(r.status===404||r.status===405)&&t)r=await chrome.tabs.sendMessage(tab.id,{type:"unfollowOne",template:t,id:item.id});
-        }catch{r={ok:false,error:"噗浪分頁沒有回應，請重新整理後再試"};}
+        try{r=await chrome.tabs.sendMessage(tab.id,{type:"unfollowV2",id:item.id});}
+        catch{r={ok:false,error:"噗浪分頁沒有回應，請重新整理後再試"};}
         return [item.id,r||{ok:false,error:"噗浪分頁沒有回應"}];
       }));
-      const stop=results.some(([,r])=>r.status===429)?"噗浪伺服器要求放慢速度，已暫停，其餘帳號未處理。":null;
+      const stop=results.some(([,r])=>r.status===429)?"噗浪伺服器要求放慢速度，已暫停，其餘帳號未處理。":
+        results.some(([,r])=>r.status===404||r.status===405)?"噗浪的解除追蹤方式已變更，請更新插件。其餘帳號未處理。":null;
       const after=await updateJob(jobId,(s,cur)=>{
         const res=new Map(results);
         const items=cur.items.map(i=>res.has(i.id)?{...i,status:res.get(i.id).ok?"ok":"failed",error:res.get(i.id).ok?"":String(res.get(i.id).error||"失敗").slice(0,120)}:i);
@@ -366,3 +327,100 @@ async function resumeJob(state){
   const j=state?.unfollowJob;
   if(j?.running&&runner!==j.id&&Date.now()-(j.heartbeat||0)>STALE)runJob(j.id);
 }
+
+// ===== 0.13 自訂河道：本機閱讀清單，依 帳號:使用者ID 隔離 =====
+// Saved separately from "state", so clearing or re-syncing the lists keeps them.
+const RIVER_NAME=20,RIVER_MAX=10,RIVER_MEMBERS=100,RIVER_COLOR="#5479A8";
+const riverOwner=s=>s?.account&&/^\d+$/.test(String(s?.ownId||""))?s.account+":"+s.ownId:"";
+async function getRivers(state){
+  const owner=riverOwner(state);
+  if(!owner)return [];
+  const {customRivers}=await chrome.storage.local.get("customRivers");
+  return Array.isArray(customRivers?.[owner])?customRivers[owner]:[];
+}
+async function putRivers(owner,list){
+  const {customRivers}=await chrome.storage.local.get("customRivers");
+  const all={...(customRivers||{})};
+  if(list.length)all[owner]=list;else delete all[owner];
+  await chrome.storage.local.set({customRivers:all});
+  return list;
+}
+async function saveRiver(state,river){
+  const owner=riverOwner(state);
+  if(!owner)return {error:"請先設定帳號並同步名單。"};
+  const id=String(river?.id||"");
+  if(!/^[\w-]{8,64}$/.test(id))return {error:"河道 ID 無效"};
+  const name=String(river?.name||"").replace(/\s+/g," ").trim();
+  if(!name||[...name].length>RIVER_NAME)return {error:"河道名稱需為 1～"+RIVER_NAME+" 字。"};
+  const members=core.merge({}, {friends:Array.isArray(river?.members)?river.members:[]},state.account).friends
+    .filter(m=>m.id&&m.id!==String(state.ownId));
+  if(!members.length)return {error:"請至少選擇一位噗友。"};
+  if(members.length>RIVER_MEMBERS)return {error:"每個河道最多 "+RIVER_MEMBERS+" 位噗友。"};
+  const list=await getRivers(state);
+  if(list.some(r=>r.id!==id&&r.name.toLowerCase()===name.toLowerCase()))return {error:"已有同名河道。"};
+  const color=/^#[0-9a-f]{6}$/i.test(String(river?.color||""))?String(river.color):RIVER_COLOR;
+  const record={id,name,color,members,updatedAt:Date.now()};
+  const exists=list.some(r=>r.id===id);
+  if(!exists&&list.length>=RIVER_MAX)return {error:"最多 "+RIVER_MAX+" 個自訂河道。"};
+  return {customRivers:await putRivers(owner,exists?list.map(r=>r.id===id?record:r):[...list,record])};
+}
+
+// ===== 0.13.3 匯出／匯入設定：排除名單與自訂河道，用於換電腦或備份 =====
+// Only settings the user made are exported; synced lists are re-read on the new computer.
+const EXPORT_APP="plurk-quiet-river",EXPORT_FORMAT=1;
+async function exportSettings(){
+  const {excluded,customRivers,state}=await chrome.storage.local.get(["excluded","customRivers","state"]);
+  return {data:{app:EXPORT_APP,format:EXPORT_FORMAT,version:chrome.runtime.getManifest().version,exportedAt:new Date().toISOString(),
+    account:state?.account||"",excluded:excluded||{},customRivers:customRivers||{}}};
+}
+function cleanRiver(river,ownId,account){
+  const id=String(river?.id||"");
+  if(!/^[\w-]{8,64}$/.test(id))return null;
+  const name=String(river?.name||"").replace(/\s+/g," ").trim();
+  if(!name||[...name].length>RIVER_NAME)return null;
+  const members=core.merge({}, {friends:Array.isArray(river?.members)?river.members.slice(0,RIVER_MEMBERS*2):[]},account).friends
+    .filter(m=>m.id&&m.id!==String(ownId)).slice(0,RIVER_MEMBERS);
+  if(!members.length)return null;
+  const color=/^#[0-9a-f]{6}$/i.test(String(river?.color||""))?String(river.color):RIVER_COLOR;
+  return {id,name,color,members,updatedAt:Number(river?.updatedAt)||Date.now()};
+}
+// Merge, never wipe: exclusions are added; rivers are added or replaced by ID. Rivers whose name is
+// taken by a different river, or beyond the 10-river limit, are skipped and reported.
+async function importSettings(data,apply){
+  if(!data||typeof data!=="object"||data.app!==EXPORT_APP)return {error:"這不是 Plurk Quiet River 的設定檔。"};
+  if(data.format!==EXPORT_FORMAT)return {error:"設定檔版本不支援，請更新插件後再匯入。"};
+  const {excluded:oldEx,customRivers:oldRiv}=await chrome.storage.local.get(["excluded","customRivers"]);
+  const excluded={...(oldEx||{})},rivers={...(oldRiv||{})};
+  const report={accounts:new Set(),excluded:0,added:0,replaced:0,skipped:[]};
+  for(const [account,map] of Object.entries(data.excluded&&typeof data.excluded==="object"?data.excluded:{})){
+    const name=core.nickname(account);
+    if(!name||!map||typeof map!=="object")continue;
+    const next={...(excluded[name]||{})};
+    for(const [id,label] of Object.entries(map).slice(0,5000)){
+      if(!/^\d+$/.test(id)||next[id]!==undefined)continue;
+      next[id]=String(label||"").slice(0,80);report.excluded++;
+    }
+    if(Object.keys(next).length){excluded[name]=next;report.accounts.add(name);}
+  }
+  for(const [owner,list] of Object.entries(data.customRivers&&typeof data.customRivers==="object"?data.customRivers:{})){
+    const m=/^(.+):(\d+)$/.exec(owner),account=m&&core.nickname(m[1]);
+    if(!account||!Array.isArray(list))continue;
+    const key=account+":"+m[2],next=[...(rivers[key]||[])];
+    for(const raw of list.slice(0,50)){
+      const r=cleanRiver(raw,m[2],account);
+      if(!r){report.skipped.push((raw?.name?String(raw.name).slice(0,20):"（無名稱）")+"：資料不完整");continue;}
+      const at=next.findIndex(x=>x.id===r.id);
+      if(next.some(x=>x.id!==r.id&&x.name.toLowerCase()===r.name.toLowerCase())){report.skipped.push(r.name+"：已有同名河道");continue;}
+      if(at>=0){next[at]=r;report.replaced++;}
+      else if(next.length>=RIVER_MAX){report.skipped.push(r.name+"：超過 "+RIVER_MAX+" 條上限");continue;}
+      else{next.push(r);report.added++;}
+      report.accounts.add(account);
+    }
+    if(next.length)rivers[key]=next;
+  }
+  const summary={accounts:[...report.accounts],excluded:report.excluded,added:report.added,replaced:report.replaced,skipped:report.skipped.slice(0,20)};
+  if(!apply)return {preview:summary};
+  await chrome.storage.local.set({excluded,customRivers:rivers});
+  return {imported:summary};
+}
+

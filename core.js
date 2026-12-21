@@ -1,12 +1,6 @@
 (function(root) {
   "use strict";
-  const selectors = {
-    friends: ".user_item.user_friends_item",
-    fans: ".user_item.user_fans_item",
-    following: ".user_item.user_following_item, .user_item.user_follow_item, .user_item.user_followings_item",
-    mutual: ".user_item.user_mutual_item, .user_item.user_mutuals_item"
-  };
-  const kinds = Object.keys(selectors);
+  const kinds = ["friends","fans","following","mutual"];
   function nickname(value) {
     const name = String(value || "").trim().replace(/^@/, "").toLowerCase();
     return /^[a-z0-9_][a-z0-9_.-]{0,79}$/i.test(name) && !/^\d+$/.test(name) ? name : "";
@@ -34,14 +28,6 @@
     } catch {}
     return "";
   }
-  // Plurk API rule: has_profile_image 0 → default; avatar null/0 → {id}-medium.gif; else {id}-medium{avatar}.gif
-  function avatarFor(user) {
-    const id = String(user?.id || "");
-    if (!/^\d+$/.test(id)) return "";
-    if (Number(user.has_profile_image) !== 1) return "https://www.plurk.com/static/default_medium.gif";
-    const v = user.avatar;
-    return "https://avatars.plurk.com/" + id + "-medium" + (v != null && /^\d+$/.test(String(v)) && Number(v) > 0 ? v : "") + ".gif";
-  }
   function normalize(record) {
     const id = String(record?.id || "");
     const name = nickname(record?.name);
@@ -51,21 +37,6 @@
     const display = String(record?.display || "").replace(/\s+/g, " ").trim().slice(0, 80);
     if (display) out.display = display;
     return out;
-  }
-  function extract(doc) {
-    const output = {};
-    for (const kind of kinds) {
-      output[kind] = [];
-      for (const row of doc.querySelectorAll(selectors[kind])) {
-        const link = row.querySelector(".user_info a.user_link[href], a.user_link[href], a.user_avatar[href]");
-        const record = normalize({
-          id: row.getAttribute("data-uid"),
-          name: profileName(link?.getAttribute("href")) || nickname(row.querySelector(".nick_name")?.textContent)
-        });
-        if (record.id || record.name) output[kind].push(record);
-      }
-    }
-    return output;
   }
   function merge(previous, incoming, account) {
     const output = {};
@@ -108,17 +79,7 @@
     if (/^\d+$/.test(String(ownId||""))) set.ids.add(String(ownId));
     return {...set, friendsCount:friends.length, mutualCount:extra.length};
   }
-  function author(card) {
-    const id = String(card.getAttribute("data-uid") || card.getAttribute("data-user-id") || "");
-    const links = card.querySelectorAll(".td_img a[href], .td_cnt .user a[href], .td_cnt a.name[href], .plurk_cnt .user a[href], a.user[href], a.user_link[href]");
-    let name = "";
-    for (const link of links) {
-      const candidate = profileName(link.getAttribute("href"));
-      if (candidate) { name = candidate; break; }
-    }
-    return normalize({id,name});
-  }
-  const core = {selectors,kinds,nickname,profileName,accountName,ownRiver,avatarUrl,avatarFor,normalize,extract,merge,allowed,has,author};
+  const core = {kinds,nickname,profileName,accountName,ownRiver,avatarUrl,normalize,merge,allowed,has};
   if (typeof module !== "undefined" && module.exports) module.exports = core;
   else root.QuietRiverCore = core;
 })(globalThis);

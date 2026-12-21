@@ -2,7 +2,7 @@
   "manifest_version": 3,
   "name": "Plurk Quiet River",
   "description": "在自己的噗浪河道加入「互相關注」開關，專注閱讀熟悉的人的近況。",
-  "version": "0.12.5",
+  "version": "0.13.3",
   "minimum_chrome_version": "111",
   "permissions": [
     "storage"
@@ -16,6 +16,10 @@
   "background": {
     "service_worker": "background.js"
   },
+  "options_ui": {
+    "page": "options.html",
+    "open_in_tab": true
+  },
   "action": {
     "default_title": "Plurk Quiet River",
     "default_popup": "popup.html",
@@ -26,35 +30,6 @@
     }
   },
   "content_scripts": [
-    {
-      "matches": [
-        "https://www.plurk.com/*",
-        "https://plurk.com/*"
-      ],
-      "exclude_matches": [
-        "https://www.plurk.com/m/*",
-        "https://plurk.com/m/*"
-      ],
-      "js": [
-        "follow-recorder.js"
-      ],
-      "run_at": "document_start",
-      "world": "MAIN"
-    },
-    {
-      "matches": [
-        "https://www.plurk.com/*",
-        "https://plurk.com/*"
-      ],
-      "exclude_matches": [
-        "https://www.plurk.com/m/*",
-        "https://plurk.com/m/*"
-      ],
-      "js": [
-        "recorder-relay.js"
-      ],
-      "run_at": "document_start"
-    },
     {
       "matches": [
         "https://www.plurk.com/*",

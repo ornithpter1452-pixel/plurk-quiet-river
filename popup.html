@@ -2,15 +2,15 @@
 <html lang="zh-Hant">
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Plurk Quiet River</title><link rel="stylesheet" href="popup.css"></head>
 <body>
-  <header><img src="icon128.png" alt="" width="32" height="32"><h1>Plurk Quiet River</h1><button id="advanced-open" class="advanced-entry" type="button">進階管理</button></header>
+  <header><img src="icon128.png" alt="" width="32" height="32"><h1>Plurk Quiet River</h1><button id="advanced-open" class="advanced-entry" type="button" title="在新分頁開啟">進階管理 ↗</button></header>
   <main id="home-view">
-    <p class="intro">在自己的噗浪河道加入「互相關注」開關，專注閱讀熟悉的人的近況。</p>
+    <p class="intro">在自己的噗浪河道加入閱讀篩選功能，專注閱讀熟悉的人的近況。</p>
     <form id="account-form">
       <label for="account">噗浪帳號</label>
       <div class="field"><span aria-hidden="true">@</span><input id="account" placeholder="英文帳號" required autocomplete="off" spellcheck="false"><button type="submit">儲存</button></div>
     </form>
     <section id="status-card" hidden aria-label="名單讀取狀態">
-      <div class="status-top"><strong>名單狀態</strong><div class="actions"><button type="button" class="link" id="retry">更新名單</button><button type="button" class="link" id="reset">清除</button></div></div>
+      <div class="status-top"><strong>名單狀態</strong><div class="actions"><button type="button" class="link refresh" id="retry">更新名單</button><button type="button" class="link" id="reset">清除</button></div></div>
       <div class="counts"><div><span id="friends">0</span><small>好友</small></div><div><span id="fans">0</span><small>粉絲</small></div><div><span id="mutual">0</span><small>額外互關</small></div></div>
       <p id="hint" class="hint"></p>
       <button type="button" id="open-river" class="river-link">前往／重新整理河道</button>
@@ -18,16 +18,6 @@
     <p id="notice" role="status" aria-live="polite" hidden></p>
   </main>
   <footer id="home-footer"><strong>隱私與安全</strong><p>名單透過已登入的噗浪頁面讀取，只保存在此瀏覽器，可隨時清除。不蒐集、不上傳個人資料，也不讀取密碼或私訊。解除追蹤只在你確認後執行。</p></footer>
-<section id="advanced-view" hidden>
-  <div class="advanced-heading"><button id="advanced-back" class="link" type="button">← 返回</button><h2>進階管理</h2></div>
-  <p class="advanced-intro">自訂河道內容，管理你的關注關係。</p>
-  <details id="exclude-panel" open><summary><span class="section-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M10.6 5.1A9.8 9.8 0 0 1 12 5c5 0 8.6 4.4 9.6 6.2a1.6 1.6 0 0 1 0 1.6 15 15 0 0 1-2.7 3.4M6.6 6.6A15.4 15.4 0 0 0 2.4 11.2a1.6 1.6 0 0 0 0 1.6C3.4 14.6 7 19 12 19a9.3 9.3 0 0 0 5.4-1.6M9.9 9.9a3 3 0 0 0 4.2 4.2M3 3l18 18"/></svg></span><span class="section-text"><strong>河道排除名單</strong><small>隱藏噗文，保留社交關係</small></span><span id="excluded-count" class="section-count">—</span><span class="chevron" aria-hidden="true"></span></summary>
-    <div class="panel-body"><p class="hint">勾選不想在互相關注河道看見的帳號。</p><input id="exclude-search" type="search" placeholder="搜尋暱稱或帳號" aria-label="搜尋排除名單"><div class="list-heading">好友及互相關注 <span>排除</span></div><div id="exclude-list" class="user-list"></div><p id="exclude-status" class="hint" role="status"></p></div>
-  </details>
-  <details id="following-panel"><summary><span class="section-icon"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="9" cy="8" r="3.3"/><path d="M3 19.5c.6-3.2 3-5.2 6-5.2s5.4 2 6 5.2"/><circle cx="17" cy="9" r="2.6"/><path d="M16.2 14.4c2.4.1 4.2 1.8 4.8 4.6"/></svg></span><span class="section-text"><strong>追蹤管理</strong><small>檢視及整理關注對象</small></span><span class="chevron" aria-hidden="true"></span></summary>
-    <div class="panel-body"><div class="list-heading"><span id="following-source">尚未讀取完整關注名單</span><span><button id="read-following" class="link" type="button">讀取完整關注名單</button></span></div><div class="advanced-stats"><div><b id="total-following">—</b><small>全部追蹤</small></div><div><b id="total-mutual">—</b><small>互相關注</small></div><div><b id="total-oneway">—</b><small>單向追蹤</small></div></div><select id="following-filter" aria-label="追蹤分類"><option value="oneway">單向追蹤</option><option value="mutual">互相關注</option><option value="all">全部追蹤</option></select><input id="following-search" type="search" placeholder="搜尋暱稱或帳號" aria-label="搜尋追蹤名單"><div id="following-list" class="user-list"></div><div class="batch-bar"><span id="selected-count">已選取 0 人</span><button id="unfollow" class="danger-outline" disabled>解除追蹤</button></div><div id="confirm-box" hidden><strong id="confirm-text"></strong><p id="confirm-hint" class="hint"></p><div class="batch-bar"><button id="cancel-unfollow" class="link">取消</button><button id="confirm-unfollow">確認解除</button></div></div><p id="following-status" class="hint" role="status"></p><div class="list-heading"><span id="learn-status"></span><span><button id="learn-unfollow" class="link" type="button" hidden>學習解除追蹤方式</button> <button id="job-action" class="link" type="button" hidden></button></span></div></div>
-  </details><p class="advanced-privacy"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l7 3v5.5c0 4.3-2.9 7.9-7 9.5-4.1-1.6-7-5.2-7-9.5V6z"/><path d="M9 12l2 2 4-4"/></svg>你的名單資料僅保存在本機</p>
-</section>
-<script src="core.js"></script><script src="popup.js"></script><script src="advanced.js"></script>
+<script src="core.js"></script><script src="popup.js"></script>
 </body>
 </html>

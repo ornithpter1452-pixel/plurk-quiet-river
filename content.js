@@ -1,19 +1,31 @@
 (function(){
   "use strict";
   const core=QuietRiverCore;
-  const key="plurk-quiet-river-enabled";
+  const key="plurk-quiet-river-enabled",MODE="plurk-quiet-river-mode";
+  let customRivers=[],picker=null,arrow=null;
   let state=null,host=null,button=null,note=null,text=null,more=null,archiveBtn=null,hookSeen=false,latest=globalThis.QRLastTimelineStatus||null,busy=false,seq=0;
   const mine=()=>core.ownRiver(location.pathname,state?.account);
   const path=()=>"/"+state?.account;
   function active(){try{return mine()&&sessionStorage.getItem(key)===path();}catch{return false;}}
   function status(value){if(!note)return;text.textContent=value;note.hidden=!value&&(!more||more.hidden)&&(!archiveBtn||archiveBtn.hidden);}
+  // Reading mode for this tab: "mutual" or "custom:<id>"; a river that no longer exists
+  // (deleted, or another account's) counts as mutual.
+  function mode(){
+    let m="mutual";try{m=sessionStorage.getItem(MODE)||"mutual";}catch{}
+    return m.startsWith("custom:")&&customRivers.some(r=>"custom:"+r.id===m)?m:"mutual";
+  }
+  const modeName=m=>m==="mutual"?"互相關注":(customRivers.find(r=>"custom:"+r.id===m)?.name||"互相關注");
+  const short=t=>[...t].length>10?[...t].slice(0,9).join("")+"…":t;
   function render(){
     if(!button)return;
-    const on=active();
+    const on=active(),name=modeName(mode());
+    button.textContent=short(name);
     button.setAttribute("aria-pressed",String(on));
-    button.title=on?"點擊切回原本河道":"點擊只顯示好友與互相關注";
+    button.title=on?"點擊切回原本河道（目前："+name+"）":"點擊只顯示「"+name+"」";
+    if(arrow){arrow.hidden=!customRivers.length;button.style.borderRadius=arrow.hidden?"6px":"6px 0 0 6px";arrow.setAttribute("aria-expanded",String(!picker.hidden));}
     if(more)more.hidden=!(on&&latest?.canLoadMore);
     if(archiveBtn){archiveBtn.hidden=!(on&&latest?.archiveLabel);archiveBtn.textContent=latest?.archiveLabel||"";}
+    if(picker&&!picker.hidden){note.hidden=true;return;}
     if(!on)status("");
     else if(latest?.message)status(latest.message);
     else if(latest?.phase==="done"||latest?.phase==="ready")status("");
@@ -21,7 +33,7 @@
   }
   function mount(){
     if(!mine()){
-      host?.remove();host=button=note=text=more=archiveBtn=null;return;
+      host?.remove();host=button=note=text=more=archiveBtn=picker=arrow=null;return;
     }
     if(host?.isConnected)return;
     host=document.createElement("div");host.id="quiet-river-control";
@@ -34,6 +46,7 @@
       p button{display:block;margin-top:8px;padding:4px 10px;font-weight:600}
       p button:disabled{opacity:.5;cursor:default}
       p{position:absolute;bottom:40px;right:0;width:245px;background:#fffaf7;color:#62483e;border:1px solid #e9d9d1;border-radius:8px;padding:10px;margin:0;font:13px/1.6 system-ui,sans-serif;box-shadow:0 2px 12px #40221920} [hidden]{display:none!important}`;
+    style.textContent+=` .qr-split{display:flex;justify-content:flex-end}.qr-split>button:first-child:not(:last-child){border-radius:6px 0 0 6px}.qr-split>button:last-child{border-radius:0 6px 6px 0;padding:8px 9px}.qr-picker{position:absolute;bottom:44px;right:0;width:210px;background:#fffaf7;border:1px solid #e9d9d1;border-radius:8px;padding:8px;box-shadow:0 2px 12px #40221920;font:13px/1.5 system-ui;color:#62483e}.qr-picker button{display:block;width:100%;text-align:left;box-shadow:none;margin:4px 0;white-space:normal;overflow-wrap:anywhere}.qr-picker button[aria-current=true]{border-color:#e75b49;color:#a64332}.qr-picker small{display:block;color:#89766a}`;
     button=document.createElement("button");button.type="button";button.textContent="互相關注";
     note=document.createElement("p");note.hidden=true;note.setAttribute("role","status");
     text=document.createElement("span");
@@ -46,22 +59,56 @@
       document.dispatchEvent(new Event("qr-archive-start"));
     });
     note.append(text,more,archiveBtn);
-    button.addEventListener("click",()=>{
-      try{
-        if(active())sessionStorage.removeItem(key);
-        else {
-          if(!state.ownId||!(Array.isArray(state.lists?.friends)||Array.isArray(state.lists?.fans)&&Array.isArray(state.lists?.following))){
-            status("請先在插件設定更新名單。");return;
-          }
-          sessionStorage.setItem(key,path());
-        }
+    button.addEventListener("click",()=>switchTo(mode(),!active()));
+    const split=document.createElement("div");split.className="qr-split";
+    arrow=document.createElement("button");arrow.type="button";arrow.textContent="⌃";arrow.setAttribute("aria-label","選擇閱讀河道");arrow.setAttribute("aria-expanded","false");
+    picker=document.createElement("div");picker.className="qr-picker";picker.hidden=true;
+    arrow.addEventListener("click",()=>{renderPicker();picker.hidden=!picker.hidden;note.hidden=true;arrow.setAttribute("aria-expanded",String(!picker.hidden));if(!picker.hidden)picker.querySelector("button")?.focus();else render();});
+    shadow.addEventListener("keydown",e=>{if(e.key==="Escape"&&!picker.hidden){picker.hidden=true;arrow.focus();render();}});
+    split.append(button,arrow);shadow.append(style,note,picker,split);document.body.append(host);renderPicker();render();
+  }
+  // Turn the filter on or off with a mode. While on, a new mode re-renders at once; turning
+  // on sets the mode first (silently) so the toggle that follows renders the right set.
+  function switchTo(m,on){
+    try{
+      const wasOn=active();
+      if(on&&m==="mutual"&&(!state.ownId||!(Array.isArray(state.lists?.friends)||Array.isArray(state.lists?.fans)&&Array.isArray(state.lists?.following)))){
+        status("請先在插件設定更新名單。");return;
+      }
+      sessionStorage.setItem(MODE,m);
+      if(on&&wasOn){
         latest=null;render();
-        // Re-render through Plurk's own filter tab; reload only if the hook is missing.
-        if(hookSeen)document.dispatchEvent(new Event("qr-timeline-toggle"));
-        else location.reload();
-      }catch{status("無法切換，請重新整理後再試。");}
-    });
-    shadow.append(style,note,button);document.body.append(host);render();
+        document.dispatchEvent(new CustomEvent("qr-mode-changed",{detail:"rerender"}));
+        return;
+      }
+      if(on)sessionStorage.setItem(key,path());else sessionStorage.removeItem(key);
+      latest=null;render();
+      document.dispatchEvent(new CustomEvent("qr-mode-changed",{detail:"silent"}));
+      // Re-render through Plurk's own filter tab; reload only if the hook is missing.
+      if(hookSeen)document.dispatchEvent(new Event("qr-timeline-toggle"));
+      else location.reload();
+    }catch{status("無法切換，請重新整理後再試。");}
+  }
+  function renderPicker(){
+    if(!picker)return;
+    picker.replaceChildren();
+    const title=document.createElement("small");title.textContent="閱讀模式";picker.append(title);
+    const current=mode(),on=active();
+    for(const [m,label] of [["mutual","互相關注"],...customRivers.map(r=>["custom:"+r.id,r.name])]){
+      const b=document.createElement("button");b.type="button";
+      b.textContent=(on&&m===current?"✓ ":"")+label;
+      const color=customRivers.find(r=>"custom:"+r.id===m)?.color;
+      if(/^#[0-9a-f]{6}$/i.test(color||""))b.style.borderLeft="4px solid "+color;
+      b.setAttribute("aria-current",String(on&&m===current));
+      b.addEventListener("click",()=>{picker.hidden=true;arrow.setAttribute("aria-expanded","false");switchTo(m,true);button.focus();});
+      picker.append(b);
+    }
+    if(on){
+      const off=document.createElement("button");off.type="button";off.textContent="顯示完整河道";
+      off.addEventListener("click",()=>{picker.hidden=true;arrow.setAttribute("aria-expanded","false");switchTo(current,false);button.focus();});
+      picker.append(off);
+    }
+    if(!customRivers.length)picker.hidden=true;
   }
   document.addEventListener("qr-timeline-status",event=>{
     try{latest=JSON.parse(event.detail);hookSeen=true;render();}catch{}
@@ -104,7 +151,9 @@
     try{
       const response=await chrome.runtime.sendMessage({type:"state"});
       if(n!==seq)return;
-      state=response?.state||null;mount();render();
+      state=response?.state||null;
+      customRivers=Array.isArray(response?.customRivers)?response.customRivers:[];
+      mount();renderPicker();render();
       if(mine()&&!busy&&!state.cleared&&(state.requested||Date.now()-(state.attemptAt||0)>=1800000)&&!state.syncing){
         await syncLists();
       }
@@ -126,27 +175,6 @@
     fetch("/v2/user/"+id+"/follow",{method:"POST",credentials:"same-origin",
       headers:{"Content-Type":"application/json; charset=utf-8","X-Requested-With":"XMLHttpRequest","datatype":"json"},
       body:JSON.stringify({scope:"none"})})
-      .then(async res=>{
-        const text=await res.text();
-        let json=null;try{json=JSON.parse(text);}catch{}
-        const err=json&&typeof json==="object"&&(json.error_text||json.error);
-        respond(res.ok&&!err?{ok:true,status:res.status}:{ok:false,status:res.status,error:err?String(err):"HTTP "+res.status});
-      })
-      .catch(()=>respond({ok:false,error:"網路錯誤"}));
-    return true;
-  });
-  // Fallback: one unfollow with a request format learned from Plurk itself.
-  chrome.runtime.onMessage.addListener((message,sender,respond)=>{
-    if(message?.type!=="unfollowOne"||sender.id!==chrome.runtime.id||sender.tab)return;
-    const t=message.template||{},id=String(message.id||"");
-    if(t.method!=="POST"||!/^\/[A-Za-z]+\/[A-Za-z_]+$/.test(String(t.path))||!/^[\w\[\]]{1,40}$/.test(String(t.idParam))||!/^\d+$/.test(id)){
-      respond({ok:false,error:"請求格式無效"});return;
-    }
-    const body=new URLSearchParams();
-    for(const [k,v] of Object.entries(t.fixed||{}))body.set(String(k),String(v));
-    body.set(t.idParam,id);
-    fetch(t.path,{method:"POST",credentials:"same-origin",
-      headers:{"Content-Type":"application/x-www-form-urlencoded; charset=UTF-8","X-Requested-With":"XMLHttpRequest"},body})
       .then(async res=>{
         const text=await res.text();
         let json=null;try{json=JSON.parse(text);}catch{}

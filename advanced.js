@@ -1,18 +1,18 @@
 "use strict";
 // Advanced management: river exclusion list and following management.
 (() => {
-  const el = id => document.getElementById(id);
+  const el = id => document.getElementById(id), core = QuietRiverCore;
   const FRESH = 30 * 60e3;
   let selected=new Set();
-  let live={state:null,excluded:{},template:null}, saving=new Set(), excludeNote="";
+  let live={state:null,excluded:{}}, saving=new Set(), excludeNote="";
   const key=r=>r.id?`id:${r.id}`:`name:${r.name}`;
   const ago=t=>{const m=Math.round((Date.now()-t)/60e3);return m<1?"剛剛":m<60?m+" 分鐘前":Math.round(m/60)+" 小時前";};
 
   async function refresh(){
     try{
       const r=await chrome.runtime.sendMessage({type:"state"});
-      live={state:r?.state||null,excluded:r?.excluded||{},template:r?.template||null};
-    }catch{live={state:null,excluded:{},template:null};}
+      live={state:r?.state||null,excluded:r?.excluded||{}};
+    }catch{live={state:null,excluded:{}};}
   }
   async function send(message){
     const r=await chrome.runtime.sendMessage(message);
@@ -94,7 +94,7 @@
     el("total-mutual").textContent=classified?data.rows.filter(r=>r.mutual).length:"—";
     el("total-oneway").textContent=classified?data.rows.filter(r=>!r.mutual).length:"—";
     // Source line and read button
-    el("read-following").disabled=!!(s?.followingReading||s?.syncing||job?.running);
+    el("read-following").disabled=!!(s?.followingReading||s?.syncing||job?.running);el("read-following").setAttribute("aria-busy",String(!!s?.followingReading));
     el("following-source").textContent=s?.followingReading?"正在讀取完整關注名單…":
       data.complete?`完整關注名單 · ${ago(data.readAt)}讀取`+(data.fresh?"":"（請重新讀取）"):
       s?.followingPartial?`只讀到 ${s.followingPartial.read} / ${s.followingPartial.total} 人`:"尚未讀取完整關注名單";
@@ -113,30 +113,20 @@
     updateBatch();
   }
   function renderStatus(data,job){
-    const learn=el("learn-unfollow"),action=el("job-action"),s=live.state;
-    learn.hidden=true;action.hidden=true;
+    const action=el("job-action");
+    el("job-row").hidden=!job;
     if(job){
       const done=job.items.filter(i=>i.status==="ok").length,failed=job.items.filter(i=>i.status==="failed");
       const skipped=job.items.filter(i=>i.status==="skipped").length;
       if(job.running){
         el("following-status").textContent=`解除追蹤中 ${done+failed.length} / ${job.items.length}（成功 ${done}，失敗 ${failed.length}）…關閉視窗也會繼續。`;
-        action.textContent=job.cancelRequested?"取消中…":"取消";action.disabled=!!job.cancelRequested;action.hidden=false;action.dataset.act="cancel";
+        action.textContent=job.cancelRequested?"取消中…":"取消";action.disabled=!!job.cancelRequested;action.dataset.act="cancel";
       }else{
         const list=failed.slice(0,3).map(i=>`@${i.name||i.id}：${i.error}`).join("；");
         el("following-status").textContent=`完成：成功 ${done}，失敗 ${failed.length}`+(skipped?`，未處理 ${skipped}`:"")+"。"+(list?" "+list:"")+(job.message?" "+job.message:"");
-        action.textContent="清除結果";action.disabled=false;action.hidden=false;action.dataset.act="dismiss";
+        action.textContent="清除結果";action.disabled=false;action.dataset.act="dismiss";
       }
     }else el("following-status").textContent=data.complete&&!data.fresh?"名單超過 30 分鐘，解除追蹤前請重新讀取。":"";
-    // Request in use: Plurk's own v2 unfollow. Learning is offered only if Plurk
-    // answered 404/405 (endpoint changed), as a fallback.
-    const gone=job&&job.items.some(i=>/HTTP 40[45]/.test(i.error||""));
-    if(s?.learn?.armed){
-      el("learn-status").textContent="學習中：請在噗浪上手動取消追蹤任一位帳號（10 分鐘內）。"+(s.learn.result||"");
-      learn.textContent="停止學習";learn.hidden=false;learn.dataset.act="cancel";
-    }else if(gone&&!live.template){
-      el("learn-status").textContent=(s?.learn?.result?s.learn.result+" ":"")+"噗浪的解除追蹤請求似乎已變更，可讓插件重新學習。";
-      learn.textContent="學習解除追蹤方式";learn.hidden=false;learn.dataset.act="start";learn.disabled=!data.complete||!data.fresh;
-    }else el("learn-status").textContent="";
   }
   function updateBatch(){
     el("selected-count").textContent=`已選取 ${selected.size} 人`;
@@ -148,19 +138,24 @@
   async function renderAll(){await refresh();renderExclude();renderFollowing();}
 
   // ---------- events ----------
-  el("advanced-open").addEventListener("click",()=>{el("home-view").hidden=true;el("home-footer").hidden=true;el("advanced-open").hidden=true;el("advanced-view").hidden=false;renderAll();el("advanced-back").focus();});
-  el("advanced-back").addEventListener("click",()=>{el("advanced-view").hidden=true;el("home-view").hidden=false;el("home-footer").hidden=false;el("advanced-open").hidden=false;resetSelection();excludeNote="";el("advanced-open").focus();});
-  for(const id of ["exclude-panel","following-panel"]){el(id).addEventListener("toggle",()=>{if(el(id).open){el(id==="exclude-panel"?"following-panel":"exclude-panel").open=false;}else if(id==="following-panel")resetSelection();});}
+
+  let page="";
+  const pages=["custom","exclude","following"];
+  function navigate(next,fromHash){
+    if(!pages.includes(next))next="";
+    page=next;el("advanced-menu").hidden=!!next;el("advanced-back").hidden=!next;
+    if(!fromHash&&location.hash.slice(1)!==next)history.pushState(null,"",next?"#"+next:location.pathname);
+    document.title=(next?({custom:"自訂河道",exclude:"河道排除名單",following:"追蹤管理"})[next]+" · ":"進階管理 · ")+"Plurk Quiet River";el("advanced-title").textContent=({custom:"自訂河道",exclude:"河道排除名單",following:"追蹤管理"})[next]||"進階管理";for(const id of ["custom","exclude","following"])el(id+"-panel").hidden=id!==next;resetSelection();document.dispatchEvent(new CustomEvent("qr-page",{detail:next}));if(!fromHash)(next?el("advanced-back"):el("advanced-title")).focus();}
+  document.querySelectorAll("[data-page]").forEach(b=>b.addEventListener("click",()=>navigate(b.dataset.page)));
+  el("advanced-back").addEventListener("click",()=>navigate(""));
+  window.addEventListener("popstate",()=>navigate(location.hash.slice(1),true));
+  renderAll();navigate(location.hash.slice(1),true);
   el("exclude-search").addEventListener("input",renderExclude);
   el("following-search").addEventListener("input",()=>{resetSelection();renderFollowing();});
   el("following-filter").addEventListener("change",()=>{resetSelection();renderFollowing();});
   el("read-following").addEventListener("click",async()=>{
     try{await send({type:"readFollowing"});}catch(e){el("following-status").textContent=e.message;}
     resetSelection();renderAll();
-  });
-  el("learn-unfollow").addEventListener("click",async e=>{
-    try{await send({type:e.target.dataset.act==="cancel"?"learnCancel":"learnStart"});}catch(err){el("learn-status").textContent=err.message;return;}
-    renderAll();
   });
   el("job-action").addEventListener("click",async e=>{
     try{await send({type:e.target.dataset.act==="cancel"?"unfollowCancel":"unfollowDismiss"});}catch(err){el("following-status").textContent=err.message;}
@@ -184,7 +179,7 @@
   });
   chrome.storage.onChanged.addListener((changes,area)=>{
     if(area!=="local"||el("advanced-view").hidden)return;
-    if(changes.state||changes.excluded||changes.unfollowTemplate){
+    if(changes.state||changes.excluded){
       const prev=live.state,next=changes.state?.newValue;
       // Progress updates of a running job keep the (disabled) selection; other changes reset it.
       if(changes.state&&!(prev?.unfollowJob&&next?.unfollowJob))resetSelection();

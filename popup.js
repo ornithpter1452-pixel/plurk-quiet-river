@@ -23,7 +23,7 @@ function render(next,updateField=false){
   if(state.apiError&&!state.syncing)$("hint").textContent+="（未使用 API：" +state.apiError+"）";
   else if(state.method==="api"&&!state.syncing&&!state.cleared)$("hint").textContent+="（透過 API 讀取）";
   else if(state.method==="tabs"&&!state.syncing&&!state.cleared)$("hint").textContent+="（透過名單頁分頁讀取）";
-  $("retry").disabled=Boolean(state.syncing);
+  $("retry").disabled=Boolean(state.syncing);$("retry").setAttribute("aria-busy",String(Boolean(state.syncing)));
   $("open-river").disabled=!state.account;
 }
 $("account-form").addEventListener("submit",async event=>{
@@ -56,3 +56,5 @@ $("open-river").addEventListener("click",async()=>{
 });
 chrome.storage.onChanged.addListener((changes,area)=>{if(area==="local"&&changes.state)render(changes.state.newValue);});
 send({type:"state"}).then(r=>render(r.state,true)).catch(e=>notice(e.message));
+// Advanced management lives in its own tab, so switching windows never closes it mid-edit.
+$("advanced-open").addEventListener("click",()=>{chrome.runtime.openOptionsPage().finally(()=>window.close());});
