@@ -1,6 +1,6 @@
 (function(){
   "use strict";
-  // Plurk Quiet River 0.9 — MAIN world timeline hook.
+  // Plurk Quiet River — MAIN world timeline hook.
   //
   // Verified native behaviour (Plurk desktop, Dec 2026):
   //  * Every render goes through PlurkTimeline.prototype._addPlurks(rows, cb, deferred):
@@ -131,8 +131,8 @@
   // Archive mode answers the native "load older" request with the next 20 posts merged
   // from the allowed people's own timelines, so Plurk itself still parses, resolves users
   // and lays them out. Limits: one 20-day window per click, per-window and per-page request
-  // caps, 3 requests in flight, a gap between requests, a cool-down on the button, and an
-  // in-memory cache so nothing is fetched twice.
+  // caps, 2 concurrent requests, a gap between batches, a button cooldown, and an
+  // in-memory cache to reduce duplicate requests.
   const SPARSE_SPAN=48*3600e3;   // a 20-post river batch spanning more than this = sparse zone
   const WINDOW=20*24*3600e3, WINDOW_CAP=120, PAGE_CAP=400, PARALLEL=2, GAP=500, COOLDOWN=5000;
   // Pauses (Plurk publishes no rate limit for these pages, so these are conservative):
@@ -293,6 +293,7 @@
     archive.lastStart=now;archive.error="";
     if(!archive.active){
       archive.active=true;archive.cursor=archive.boundary;
+      // Skip explicitly unfollowed friends only in mutual-mode archive requests.
       const skip=customMode()?new Set():config.skip;
       archive.users=[...config.ids].filter(id=>!skip.has(id)).map(id=>({id,next:archive.boundary,buf:[],seen:new Set(),done:false}));
     }

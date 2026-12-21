@@ -36,7 +36,7 @@ header h1{flex:1;min-width:0}.advanced-entry{background:transparent;border:1px s
 
 .avatar{overflow:hidden}.avatar img{width:100%;height:100%;object-fit:cover;display:block}
 
-/* 0.12.5 advanced view: aligned summary row, line icons, privacy line */
+/* Advanced management: summary row, line icons and privacy text */
 summary{gap:12px;padding:14px 14px}
 .section-text{flex:1;min-width:0}
 summary strong{font-size:15px;font-weight:500;color:#6f4436;line-height:1.35}
@@ -49,7 +49,7 @@ details[open] .chevron{transform:rotate(-135deg);margin:4px 3px 0 2px}
 .advanced-privacy{display:flex;align-items:center;justify-content:center;gap:6px;font-size:12px;color:#9a8378}
 .advanced-privacy svg{width:15px;height:15px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round;flex:none}
 
-/* 0.13.0 custom rivers: reuse the existing advanced management visual system. */
+/* Custom rivers: shared advanced management styles. */
 #custom-editor{display:grid;gap:8px}#custom-editor label{margin:0}#custom-editor input:not([type=checkbox]):not([type=color]){width:100%}#custom-editor>.link{justify-self:start}#custom-editor .batch-bar{gap:12px}#custom-editor .batch-bar span{margin-right:auto}#custom-list{display:grid;gap:0}.custom-item{display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid #f0e8e2}.custom-item .identity{flex:1;min-width:0;overflow-wrap:anywhere}.custom-outline{background:#fff;color:#ad4935;border:1px solid #d79a8a;width:100%}.custom-outline:hover{background:#f9eae1}.custom-item button{padding:4px 5px;font-size:11px}
 
 .nav-card{display:flex;align-items:center;gap:12px;width:100%;text-align:left;white-space:normal;background:white;border:1px solid #e5d7cc;color:#744d3e;padding:14px;margin-bottom:10px;border-radius:9px}.nav-card:hover{background:#fff1e7}.nav-card strong,.nav-card small{display:block}.nav-card small{font-size:11px;color:#89766a;font-weight:400}.nav-card .chevron{transform:rotate(-45deg);margin:0}.subpage{background:white;border:1px solid #e5d7cc;border-radius:9px;margin-bottom:10px}.subpage .panel-body{border:0}.subpage .user-list{max-height:330px}.river-dot{width:12px;height:12px;border-radius:50%;flex:none}.river-tags{display:flex;flex-wrap:wrap;gap:3px;margin-top:3px}.river-tag{border:1px solid;border-radius:4px;padding:0 4px;font-size:10px;overflow-wrap:anywhere}#custom-editor input[type=color]{width:48px;height:30px;padding:2px}
