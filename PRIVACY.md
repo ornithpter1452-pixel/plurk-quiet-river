@@ -1,7 +1,6 @@
 # Plurk Quiet River 隱私權政策 / Privacy Policy
 
 **生效日期 / Effective date：2026-12-20**  
-**開發者 / Developer：Sara**
 
 [繁體中文](#隱私權政策) | [English](#privacy-policy)
 
