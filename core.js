@@ -36,6 +36,8 @@
     if (avatar) out.avatar = avatar;
     const display = String(record?.display || "").replace(/\s+/g, " ").trim().slice(0, 80);
     if (display) out.display = display;
+    // A friend the user does not follow. Used only to skip them when reading older posts.
+    if (record?.unfollowed === true) out.unfollowed = true;
     return out;
   }
   function merge(previous, incoming, account) {
@@ -55,6 +57,7 @@
         const avatar = r.avatar || old?.avatar, display = r.display || old?.display;
         if (avatar) next.avatar = avatar;
         if (display) next.display = display;
+        if (r.unfollowed) next.unfollowed = true; // the newest record decides
         records.set(key, next);
       }
       output[kind] = [...records.values()];

@@ -59,9 +59,10 @@
       const c=JSON.parse(e.detail);
       next=c&&typeof c.account==="string"&&ownPath()==="/"+c.account&&/^\d+$/.test(c.ownId)&&Array.isArray(c.ids)
         ? {ownId:String(c.ownId),mode:c.mode==="custom"?"custom":"mutual",river:String(c.river||""),label:String(c.label||"").slice(0,40),
-           ids:new Set(c.ids.filter(id=>typeof id==="string"&&/^\d+$/.test(id))),silent:c.silent===true}:null;
+           ids:new Set(c.ids.filter(id=>typeof id==="string"&&/^\d+$/.test(id))),silent:c.silent===true,
+           skip:new Set((Array.isArray(c.skip)?c.skip:[]).filter(id=>typeof id==="string"&&/^\d+$/.test(id)))}:null;
     }catch{next=null;}
-    const key=next?next.mode+":"+next.river+":"+[...next.ids].sort().join(","):"";
+    const key=next?next.mode+":"+next.river+":"+[...next.ids].sort().join(",")+"|"+[...next.skip].sort().join(","):"";
     const changed=key!==configKey;
     config=next;configKey=key;
     const first=!received;received=true;
@@ -292,7 +293,8 @@
     archive.lastStart=now;archive.error="";
     if(!archive.active){
       archive.active=true;archive.cursor=archive.boundary;
-      archive.users=[...config.ids].map(id=>({id,next:archive.boundary,buf:[],seen:new Set(),done:false}));
+      const skip=customMode()?new Set():config.skip;
+      archive.users=[...config.ids].filter(id=>!skip.has(id)).map(id=>({id,next:archive.boundary,buf:[],seen:new Set(),done:false}));
     }
     archive.windowStart=archive.cursor;archive.windowEnd=archive.cursor-WINDOW;
     archive.windowDone=false;archive.windowRequests=0;

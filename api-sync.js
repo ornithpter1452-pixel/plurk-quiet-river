@@ -22,7 +22,7 @@
     const avatar=!has?"https://www.plurk.com/static/default_medium.gif":
       "https://avatars.plurk.com/"+id+"-medium"+(v!=null&&/^\d+$/.test(String(v))&&Number(v)>0?v:"")+".gif";
     const display=String(row.display_name||row.full_name||"").replace(/\s+/g," ").trim().slice(0,80);
-    return {id,name:/^[a-z0-9_][a-z0-9_.-]{0,79}$/i.test(name)&&!/^\d+$/.test(name)?name:"",following:row.is_following===true,avatar,display};
+    return {id,name:/^[a-z0-9_][a-z0-9_.-]{0,79}$/i.test(name)&&!/^\d+$/.test(name)?name:"",following:row.is_following===true,notFollowing:row.is_following===false,avatar,display};
   }
   async function page(fetchFn,origin,kind,userId,offset){
     const body=new URLSearchParams({offset:String(offset),limit:String(LIMIT),user_id:String(userId)});
@@ -59,7 +59,8 @@
     return {
       ownId:String(userId),
       lists:{
-        friends:friends.map(strip),
+        // is_following=false on a friend row = the user does not follow that friend.
+        friends:friends.map(r=>r.notFollowing?{...strip(r),unfollowed:true}:strip(r)),
         fans:fans.map(strip),
         // Fans that the user follows back. Same shape as the old "following" list, so
         // core.allowed() (following ∩ fans) gives the same mutual set.

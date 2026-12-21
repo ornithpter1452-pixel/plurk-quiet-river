@@ -23,7 +23,10 @@
     const set=QuietRiverCore.allowed(state.lists,state.account,state.ownId);
     // Visible = Allowed − Excluded; your own posts are never excluded.
     for(const id of Array.isArray(excluded)?excluded:[])if(id!==String(state.ownId))set.ids.delete(String(id));
-    return {...base,mode:"mutual",label:"互相關注",ids:[...set.ids]};
+    // Friends you do not follow: not in Plurk's combined river, so not read from their own
+    // timelines either when loading older posts. Live filtering is unchanged.
+    const skip=(state.lists.friends||[]).filter(r=>r.unfollowed&&/^\d+$/.test(String(r.id))).map(r=>String(r.id));
+    return {...base,mode:"mutual",label:"互相關注",ids:[...set.ids],skip};
   }
   function deliver(silent){
     if(!loaded)return;
