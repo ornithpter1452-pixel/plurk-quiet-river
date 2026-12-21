@@ -95,3 +95,5 @@ body.options header h1{flex:none}
 .backup-actions{display:flex;gap:8px;margin-top:10px}
 #import-skipped{margin:0 0 10px;padding-left:18px}
 body.options .advanced-privacy{margin-top:16px}
+/* Chrome injects body{font-size:75%;font-family:system-ui} into extension pages; take the root font back. */
+html body{font:inherit}
