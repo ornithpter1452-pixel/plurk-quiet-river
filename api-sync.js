@@ -1,12 +1,12 @@
 (function(root){
   "use strict";
-  // Reads friends, fans and following through the same endpoints Plurk's own Friends page uses
+  // Reads friends and fans through the same endpoints Plurk's own Friends page uses
   // (POST /Friends/getFriendsByOffset and /Friends/getFansByOffset, form data
   // offset / limit / user_id). Runs from a content script on www.plurk.com, so the
   // request is same-origin with the user's existing login; no API key or OAuth.
   //
-  // Normalize IDs, account names, display names, avatar URLs and follow status.
-  // Other response fields are not retained in the normalized records.
+  // Only id, nick_name and is_following are kept. Every other field in the response
+  // (birthdays, location, settings…) is dropped immediately and never stored.
   // All three verified from Plurk's own Friends page (POST form: offset / limit / user_id).
   // The background still checks the following list against the known mutual list.
   const ENDPOINTS={friends:"/Friends/getFriendsByOffset",fans:"/Friends/getFansByOffset",following:"/Friends/getFollowingByOffset"};
@@ -59,7 +59,7 @@
     return {
       ownId:String(userId),
       lists:{
-        // Only an explicit is_following=false marks a friend as unfollowed.
+        // is_following=false on a friend row = the user does not follow that friend.
         friends:friends.map(r=>r.notFollowing?{...strip(r),unfollowed:true}:strip(r)),
         fans:fans.map(strip),
         // Fans that the user follows back. Same shape as the old "following" list, so

@@ -63,7 +63,7 @@ chrome.runtime.onInstalled.addListener(()=>{
     const account=core.accountName(state?.account||config?.account);
     if(account&&state?.schema!==5)await save(fresh(account));
     // After an update, read the lists again on the next visit to the river, so data saved by an
-    // older version picks up newly introduced relationship fields.
+    // older version picks up new fields (e.g. friends you do not follow, added in 0.14.0).
     else if(account&&state&&!state.cleared&&!state.syncing)await save({...state,requested:true});
     await chrome.storage.local.remove(["config","credentials","unfollowTemplate"]);
   }).catch(()=>{});
@@ -295,9 +295,8 @@ function updateJob(jobId,fn){
 }
 const endJob=(jobId,message)=>updateJob(jobId,(s,j)=>({...s,unfollowJob:{...j,running:false,finishedAt:Date.now(),
   message,items:j.items.map(i=>i.status==="pending"&&message?{...i,status:"skipped"}:i)}}));
-// Process up to 3 accounts concurrently; stop on cancellation, account change, missing tab,
-// HTTP 429/404/405, missing form token or consecutive failure limit.
-// Persist progress in local storage independently of the management page.
+// Up to 3 accounts at a time; stops on cancel, 429, 3 failures in a row or account change.
+// Lives in the service worker so closing the popup does not lose progress or results.
 async function runJob(jobId){
   if(runner===jobId)return;
   runner=jobId;
@@ -338,13 +337,13 @@ async function runJob(jobId){
   }catch(e){await endJob(jobId,"處理中斷："+(e.message||e)).catch(()=>{});}
   finally{if(runner===jobId)runner=null;}
 }
-// Resume an unfinished job on a later message once its heartbeat is stale.
+// The service worker may be stopped mid-job; continue where it stopped on the next message.
 async function resumeJob(state){
   const j=state?.unfollowJob;
   if(j?.running&&runner!==j.id&&Date.now()-(j.heartbeat||0)>STALE)runJob(j.id);
 }
 
-// ===== Custom rivers: local lists scoped by account and user ID =====
+// ===== 0.13 自訂河道：本機閱讀清單，依 帳號:使用者ID 隔離 =====
 // Saved separately from "state", so clearing or re-syncing the lists keeps them.
 const RIVER_NAME=20,RIVER_MAX=10,RIVER_MEMBERS=100,RIVER_COLOR="#5479A8";
 const riverOwner=s=>s?.account&&/^\d+$/.test(String(s?.ownId||""))?s.account+":"+s.ownId:"";
@@ -381,7 +380,7 @@ async function saveRiver(state,river){
   return {customRivers:await putRivers(owner,exists?list.map(r=>r.id===id?record:r):[...list,record])};
 }
 
-// ===== Backup and transfer: exclusions and custom rivers =====
+// ===== 0.13.3 匯出／匯入設定：排除名單與自訂河道，用於換電腦或備份 =====
 // Only settings the user made are exported; synced lists are re-read on the new computer.
 const EXPORT_APP="plurk-quiet-river",EXPORT_FORMAT=1;
 async function exportSettings(){

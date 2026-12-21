@@ -56,5 +56,5 @@ $("open-river").addEventListener("click",async()=>{
 });
 chrome.storage.onChanged.addListener((changes,area)=>{if(area==="local"&&changes.state)render(changes.state.newValue);});
 send({type:"state"}).then(r=>render(r.state,true)).catch(e=>notice(e.message));
-// Open advanced management in a separate tab so closing the popup does not close the editor.
+// Advanced management lives in its own tab, so switching windows never closes it mid-edit.
 $("advanced-open").addEventListener("click",()=>{chrome.runtime.openOptionsPage().finally(()=>window.close());});

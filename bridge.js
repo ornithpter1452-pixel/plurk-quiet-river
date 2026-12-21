@@ -4,7 +4,7 @@
   // show, for the current reading mode.
   //   sessionStorage "plurk-quiet-river-mode" = "mutual" | "custom:<river id>" (per tab)
   //   mutual → Friends ∪ mutual follows ∪ self − exclusion list
-  //   custom → selected members only (self is not added automatically; exclusions do not apply)
+  //   custom → the river's members only (no self, exclusion list not applied)
   const MODE="plurk-quiet-river-mode";
   let cache=null,latest=null,loaded=false;
   const getMode=()=>{try{return sessionStorage.getItem(MODE)||"mutual";}catch{return "mutual";}};
@@ -23,8 +23,8 @@
     const set=QuietRiverCore.allowed(state.lists,state.account,state.ownId);
     // Visible = Allowed − Excluded; your own posts are never excluded.
     for(const id of Array.isArray(excluded)?excluded:[])if(id!==String(state.ownId))set.ids.delete(String(id));
-    // Keep unfollowed friends in the live allowed set, but skip their individual timelines
-    // when loading older posts in mutual mode. Custom rivers use their own member list.
+    // Friends you do not follow: not in Plurk's combined river, so not read from their own
+    // timelines either when loading older posts. Live filtering is unchanged.
     const skip=(state.lists.friends||[]).filter(r=>r.unfollowed&&/^\d+$/.test(String(r.id))).map(r=>String(r.id));
     return {...base,mode:"mutual",label:"互相關注",ids:[...set.ids],skip};
   }
